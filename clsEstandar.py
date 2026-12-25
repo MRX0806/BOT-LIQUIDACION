@@ -7,6 +7,9 @@ class clsEstandar:
     def __init__(self):
         self.existe = True
 
+    def fnSaltoLinea( self ):
+        print("\n" )
+
     def fnValidar(self, input_ctrl, tipo, timeout=50):
         tiempo = 0
         while tiempo <= timeout:

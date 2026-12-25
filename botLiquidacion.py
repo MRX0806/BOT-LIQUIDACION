@@ -18,7 +18,7 @@ def fnProcesoGeneral( oClase ):
         liquidaciones = objListado.get("detail") or []
 
         if not liquidaciones:
-            log.info("No existen expedientes pendientes para procesar.")
+            log.info("No existen liquidaciones pendientes para procesar.")
             return True
         
         #log.info("Activando el proceso para el modulo - PRODUCCION")
@@ -28,54 +28,57 @@ def fnProcesoGeneral( oClase ):
         cerrarNisira = True
         winLiquidacion = oClase.fnModuloLiquidacion(winADR)
 
-
         for data in liquidaciones:
-            hoy = datetime.today()
-            wFechaDesde = (hoy.replace(day=1) - timedelta(days=1)).replace(day=1).strftime("%d/%m/%Y")
-            wFechaHasta = hoy.strftime("%d/%m/%Y")
+            try:
+                oClase.fnSaltoLinea()
+                log.info( f"Procesando liquidacion Cliente [{data['cliente']}] - Nro Despacho [{data['nro_despacho']}]")
+                hoy = datetime.today()
+                wFechaDesde = (hoy.replace(day=1) - timedelta(days=1)).replace(day=1).strftime("%d/%m/%Y")
+                wFechaHasta = hoy.strftime("%d/%m/%Y")
 
-            winADR, winLiquidacion = oClase.fnValidarNisiraAbierto(wFechaDesde, wFechaHasta)
-            fecha = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
-            oClase.fnAplicarFiltroDocumento( winLiquidacion, data['nro_factura'] )
+                winADR, winLiquidacion = oClase.fnValidarNisiraAbierto(wFechaDesde, wFechaHasta)
+                fecha = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+                oClase.fnAplicarFiltroDocumento( winLiquidacion, data['nro_factura'] )
 
-            grid = winLiquidacion.child_window(title="O_grid1", control_type="Table")
-            grid.wait("visible", timeout=5)
-            grid.set_focus()
+                grid = winLiquidacion.child_window(title="O_grid1", control_type="Table")
+                grid.wait("visible", timeout=5)
+                grid.set_focus()
 
-            objFilas = [fila for fila in grid.descendants(control_type="Custom") if fila.window_text().isdigit()]
-            objFilas = oClase.fnRetornarFilas(objFilas)
-            if objFilas:
-                log.info(f"Liquidacion ya existe {data['nro_factura']}")
-                oClase.fnActualizarEstadoLiquidacion(data["id"], "R", fecha)
-                continue
+                objFilas = [fila for fila in grid.descendants(control_type="Custom") if fila.window_text().isdigit()]
+                objFilas = oClase.fnRetornarFilas(objFilas)
+                if objFilas:
+                    log.info(f"Liquidacion ya existe {data['nro_factura']}")
+                    oClase.fnActualizarEstadoLiquidacion(data["id"], "R", fecha)
+                    continue
 
-            log.info("Obteniendo controles")
-            winEditLiqui = oClase.fnModuloRegistrarLiquidacion()
-            labels, edits = oClase.obtener_controles_formulario(winEditLiqui)
+                log.info("Obteniendo controles")
+                winEditLiqui = oClase.fnModuloRegistrarLiquidacion()
+                labels, edits = oClase.obtener_controles_formulario(winEditLiqui)
 
-            oClase.fnCabeceraLiquidacion(winEditLiqui, labels, edits, data)
-            oClase.fnDetalleFactura(winEditLiqui, data)
-            oClase.fnDetalleProducto(winEditLiqui, data)
-            oClase.fnDetalleGastoExterior(winEditLiqui, data)
-            time.sleep(5)
+                oClase.fnCabeceraLiquidacion(winEditLiqui, labels, edits, data)
+                oClase.fnDetalleFactura(winEditLiqui, data)
+                oClase.fnDetalleProducto(winEditLiqui, data)
+                oClase.fnDetalleGastoExterior(winEditLiqui, data)
+                time.sleep(1)
 
-            if oClase.fnValidarErrorCriticoNisira():
-                oClase.fnEnviarCorreoSkyros( "BOT NISIRA LIQUIDACION", 'Se encontro un error critico de nisira', "Revisar el servidor 107", 'ERROR')
-                return False
+                if oClase.fnValidarErrorCriticoNisira():
+                    oClase.fnEnviarCorreoSkyros( "BOT NISIRA LIQUIDACION", 'Se encontro un error critico de nisira', "Revisar el servidor 107", 'ERROR')
+                    return False
 
-            winEditLiqui.set_focus()
-            winEditLiqui.type_keys("^w")
-            time.sleep(0.5)
-            send_keys("{ENTER}")
+                winEditLiqui.set_focus()
+                winEditLiqui.type_keys("^w")
+                oClase.fnSiMensajeSistema()
+                time.sleep(2)
 
-            if oClase.fnValidarErrorCriticoNisira():
-                oClase.fnEnviarCorreoSkyros( "BOT NISIRA LIQUIDACION", 'Se encontro un error critico de nisira', "Revisar el servidor 107", 'ERROR')
-                return False
+                if oClase.fnValidarErrorCriticoNisira():
+                    oClase.fnEnviarCorreoSkyros( "BOT NISIRA LIQUIDACION", 'Se encontro un error critico de nisira', "Revisar el servidor 107", 'ERROR')
+                    return False
 
-            log.info("Cerrando Edicion Liquidacion")
-            oClase.fnCerrarEdicionLiquidacionUpd()
-            oClase.fnActualizarEstadoLiquidacion(data["id"], "F", fecha)
-            
+                log.info("Cerrando Edicion Liquidacion")
+                oClase.fnCerrarEdicionLiquidacionUpd()
+                oClase.fnActualizarEstadoLiquidacion(data["id"], "F", fecha)
+            except:
+                log.exception('Ocurrio un error inesperdo...')
         return True
     except Exception as e:
         log.exception(f"Error durante el proceso liquidacion - {e}")

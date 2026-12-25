@@ -12,7 +12,7 @@ class clsConfig(clsEstandar):
             self.aDataConfig = yaml.safe_load(f)
 
         self.wRutaAPI = self.aDataConfig["api"]["ruta"].strip()
-        self.wCopiarCorreo = self.aDataConfig["api"].get("copiarCorreo", "").strip()
+        self.wCopiarCorreo = self.aDataConfig["bots"]["botLiquidacion"].get("copiarCorreo", "").strip()
         self.wParaCorreo = self.aDataConfig["bots"]["botLiquidacion"].get("paraCorreo", "").strip()
 
         self.dir = self.aDataConfig["nisira"]["dir"].strip()
@@ -36,7 +36,7 @@ class clsConfig(clsEstandar):
     def fnEnviarCorreoSkyros(self, pAsunto, pMensajePrincipal, pAccionRequerida, tipo = 'WARNING'):
         jsonCorreo = {
             "to": self.wParaCorreo,
-            "cc": '', #self.wCopiarCorreo
+            "cc": self.wCopiarCorreo,
             "ccoo": "",
             "asunto": pAsunto,
             "tituloHeader": pAsunto,
@@ -72,10 +72,10 @@ class clsConfig(clsEstandar):
         except Exception as e:
             log.error("ERROR: " + str(e))
 
-    def fnActualizarDescripcion(self, pId, pIntItem, pDescripcion):
+    def fnActualizarDescripcion(self, cod, pId, pIntItem, pDescripcion):
         try:
             fnJsonDescripcion = {
-                                "pIntCod": 2,
+                                "pIntCod": cod,
                                 "id": pId,
                                 "pIdItem": pIntItem,
                                 "pDescripcion": pDescripcion,

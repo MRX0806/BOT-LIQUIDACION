@@ -3,12 +3,15 @@ import pyperclip
 import win32con
 import ctypes
 import win32gui
+import comtypes
 import re
 from pywinauto import Application, Desktop, keyboard, mouse
+from pywinauto.controls.uiawrapper import UIAWrapper
 from pywinauto.keyboard import send_keys
 from pywinauto.timings import wait_until
 from datetime import datetime
 from clsConfig import clsConfig
+from clsClientes import clsClientes
 from log import log
 
 class clsNisira(clsConfig):
@@ -193,12 +196,24 @@ class clsNisira(clsConfig):
         inicio = time.time()
         while time.time() - inicio < timeout:
             try:
-                winMensaje = next(c for c in winADR_uia.descendants() if c.window_text() == "Mensaje del Sistema")
+                winMensaje = next(c for c in winADR_uia.descendants() if c.window_text().lower() == "mensaje del sistema")
                 next(c for c in winMensaje.descendants() if c.window_text() == "Aceptar").click_input()
                 return
             except Exception:
                 time.sleep(0.5)
         log.warning("No apareció el mensaje del sistema.")
+
+    def fnSiMensajeSistema(self, winADR_uia=None, timeout=15):
+        winADR_uia = Desktop(backend="uia").window(title_re=r".*nisira.*DON RICARDO*")
+        inicio = time.time()
+        while time.time() - inicio < timeout:
+            try:
+                winMensaje = next(c for c in winADR_uia.descendants() if c.window_text().lower() == "mensaje del sistema")
+                next(c for c in winMensaje.descendants() if c.window_text().lower() == "si").click_input()
+                return
+            except Exception:
+                time.sleep(0.5)
+        log.info("No apareció el mensaje del sistema.")
 
     # ============================================================
     # NAVEGACIÓN Y PANTALLAS DE LIQUIDACIÓN
@@ -409,7 +424,7 @@ class clsNisira(clsConfig):
                 for _ in range(3):
                     try:
                         winEditLiqui.set_focus()
-                        botones_busca = [b for b in winEditLiqui.descendants(control_type="Button") if b.window_text() == "btnbusca"]
+                        botones_busca = [b for b in winEditLiqui.descendants(control_type="Button") if b.window_text().lower() == "btnbusca"]
                         if botones_busca:
                             winEditLiqui.set_focus()
                             botones_busca[0].click_input()
@@ -587,16 +602,20 @@ class clsNisira(clsConfig):
 
     def fnDetalleProducto(self, winEditLiqui, objDescripcion):
         try:
-            arrDescripcion = {'codigo': '', 'descripcion': '', 'importe_liquidado': 0}
+            oClientes = clsClientes()
             log.info("Seleccionando pestaña - Producto")
-            
+            detalle_items = objDescripcion.get('detalle_item', [])
+
             self.fnAsegurarDesktopActivo()
             winEditLiqui.set_focus()
             x_bus, y_bus = self.punto_dinamico_ventana(winEditLiqui, 300, 530)
             winEditLiqui.click_input(coords=(x_bus, y_bus))
             time.sleep(0.5)
 
-            for _ in range(5):
+            winEditLiqui.set_focus()
+            x_ini, y_ini = self.punto_dinamico_ventana(winEditLiqui, 100, 580)
+            winEditLiqui.click_input(coords=(x_ini, y_ini))
+            for _ in range(10):
                 winEditLiqui.set_focus()
                 keyboard.send_keys("{PGUP}")
                 time.sleep(0.1)
@@ -604,129 +623,27 @@ class clsNisira(clsConfig):
             keyboard.send_keys("^{HOME}")
             time.sleep(0.5)
 
-            calculo = objDescripcion['calculos'].split('|')
-            homologaciones = objDescripcion.get('homologacion', [])  # lista de dicts: pBuscar, pHomologacion, estado
-            detalle_items = objDescripcion.get('detalle_item', [])
-            ids_usados = set()
+            wTotalFilasUsadas, wTotalFilasNisira = 0, 0
+            if 'SUN BELLE' in objDescripcion['cliente']:
+                wTotalFilasFacturas = len(objDescripcion['detalle_item'])
+                wTotalFilasUsadas, wTotalFilasNisira = oClientes.cliente_sunbelle( self, winEditLiqui, objDescripcion  )
+            elif 'FAIRCONNECTION' in objDescripcion['cliente']:
+                wTotalFilasFacturas = len(objDescripcion['descripciones_fairconnection']) + len(objDescripcion['detalle_item'])
+                wTotalFilasUsadas, wTotalFilasNisira = oClientes.cliente_fairconnection( self, winEditLiqui, objDescripcion  )
+            else:
+                wTotalFilasFacturas = len(objDescripcion['detalle_item'])
+                wTotalFilasUsadas, wTotalFilasNisira = oClientes.cliente_preciofijo( self, winEditLiqui, objDescripcion  )
 
-            x_ini, y_ini = self.punto_dinamico_ventana(winEditLiqui, 100, 580)
-            ultimo_codigo_leida = None
+            if wTotalFilasUsadas != 0 and wTotalFilasUsadas != wTotalFilasNisira:
+                log.info( f"Filas reales ingresadas: {wTotalFilasUsadas}")
 
-            for i in range(len(detalle_items)):
-                self.fnAsegurarDesktopActivo()
-                winEditLiqui.set_focus()
-                winEditLiqui.click_input(coords=(x_ini, y_ini))
-                time.sleep(0.5)
-
-                intentos_fin_grilla = 0
-                while True:
-                    self.fnAsegurarDesktopActivo()
-                    winEditLiqui.set_focus()
-                    self.fnCtrlLiquidacion(winEditLiqui, "AC")
-                    codigo_actual = pyperclip.paste().strip()
-                    arrDescripcion['codigo'] = codigo_actual
-                    time.sleep(1)
-
-                    if codigo_actual == ultimo_codigo_leida:
-                        intentos_fin_grilla += 1
-                        if intentos_fin_grilla >= 10:
-                            log.info(f"Estamos en una nueva fila - {codigo_actual}")
-                            break
-                        keyboard.send_keys("{DOWN}")
-                        time.sleep(0.3)
-                        y_ini += 20
-                        continue
-
-                    intentos_fin_grilla = 0
-                    ultimo_codigo_leida = codigo_actual
-                    
-                    winEditLiqui.set_focus()
-                    self.fnAsegurarDesktopActivo()
-                    winEditLiqui.click_input(coords=(350, y_ini ))
-
-                    descripcion_actual = ''
-                    self.fnAsegurarDesktopActivo()
-                    self.fnCtrlLiquidacion(winEditLiqui, "AC")
-                    descripcion_actual = pyperclip.paste().strip()
-                    arrDescripcion['descripcion'] = descripcion_actual
-
-                    desc_nisira_kg, des_completo_nisira = self._homologar_y_cortar_kg(descripcion_actual, homologaciones)
-                    log.info(f"Descripción homologada y cortada en KG: '{desc_nisira_kg}'")
-
-                    # 2. Busca el item correspondiente en detalle_item sin repetir usados
-                    item = self._buscar_item_detalle(detalle_items, desc_nisira_kg, ids_usados)
-                    if not item:
-                        log.warning(f"No se encontró item en detalle_item para '{desc_nisira_kg}', bajando fila...")
-                        keyboard.send_keys("{DOWN}")
-                        time.sleep(0.3)
-                        y_ini += 20
-                        continue
-
-                    # 3. Extrae OZ y calcula importe con el item encontrado
-                    match_oz = re.search(r"(\d+(?:\.\d+)?)\s*OZ\b", descripcion_actual, re.IGNORECASE)
-                    oz_num = float(match_oz.group(1)) if match_oz else None
-                    es_pint_desc = bool(re.search(r"\bPINT\b", descripcion_actual, re.IGNORECASE))
-
-                    pCalculoItem = None
-                    coincidencia = None
-
-                    if oz_num is not None:
-                        for c in calculo:
-                            m_calc = re.search(r"(\d+(?:\.\d+)?)\s*OZ\b", c, re.IGNORECASE)
-                            if m_calc and float(m_calc.group(1)) == oz_num:
-                                coincidencia = c
-                                break
-                            # Si es 11 OZ en Nisira, permite empatar con el tramo PINT de 'calculo' si no tiene OZ
-                            if oz_num == 11.0 and not m_calc and re.search(r"\bPINT\b", c, re.IGNORECASE):
-                                coincidencia = c
-                                break
-
-                    elif es_pint_desc:
-                        coincidencia = next(
-                            (c for c in calculo if re.search(r"\bPINT\b", c, re.IGNORECASE)),
-                            None,
-                        )
-
-                    if not coincidencia:
-                        continue
-
-                    pCalculoItem = coincidencia.split("=", 1)[-1].strip()
-                    wImporteLiquidado = item['cantidad'] * float(pCalculoItem)
-                    wImporteLiquidadoFormateado = f"{wImporteLiquidado:.2f}"
-
-                    # ASIGNANDO MONTO
-                    time.sleep(2)
-                    winEditLiqui.set_focus()
-                    self.fnAsegurarDesktopActivo()
-                    keyboard.send_keys("{TAB 2}")
-
-                    self.fnCtrlLiquidacion(winEditLiqui)
-                    keyboard.send_keys(str(wImporteLiquidadoFormateado))
-                    keyboard.send_keys("{ENTER}")
-
-                    winEditLiqui.set_focus()
-                    self.fnAsegurarDesktopActivo()
-                    winEditLiqui.click_input(coords=(350, y_ini ))
-                    keyboard.send_keys("{TAB 2}")
-
-                    self.fnCtrlLiquidacion(winEditLiqui, "AC")
-                    valor_actual = pyperclip.paste().replace(',', '').strip()
-
-                    if valor_actual == wImporteLiquidadoFormateado:
-                        arrDescripcion['importe_liquidado'] = wImporteLiquidadoFormateado
-                        ids_usados.add(item['id'])
-                        self.fnActualizarDescripcion(objDescripcion['id'], item['id'], des_completo_nisira)
-
-                        self.fnAsegurarDesktopActivo()
-                        winEditLiqui.click_input(coords=(180, y_ini))
-                        time.sleep(0.2)
-                        break
-
-                    keyboard.send_keys("{DOWN}")
-                    time.sleep(0.3)
-                # finWhile
-                y_ini += 20
-                time.sleep(0.3)
+                pMensajeCorreo = (
+                        f"Se encontro una inconsistencia entre los items mostrados en nisira y los proporcionados en la factura.<br>"
+                        f"Cantidad de filas ingresadas: {wTotalFilasUsadas}<br>"
+                        f"Cantidad de filas en Nisira: {wTotalFilasNisira}<br>"
+                        f"Cantidad de filas en Factura: {wTotalFilasFacturas}"
+                )        
+                self.fnEnviarCorreoSkyros( "BOT NISIRA LIQUIDACION", pMensajeCorreo, f"Revisar la liquidacion con el Nro Despacho {objDescripcion['nro_despacho']}" )
 
             # finfor
             return True
@@ -734,11 +651,21 @@ class clsNisira(clsConfig):
             log.exception(f"Ocurrio un error en detalle producto: {e}")
             return False
         finally:
-            log.info("Se completo el ingreso de la Descripcion del Producto...")
+            log.info("Apartado Productos realizado correctamente...")
             time.sleep(1)
 
     def fnDetalleGastoExterior(self, winEditLiqui, arrData):
         try:
+            gastos_ext = arrData.setdefault('detalle_gasto_exterior', [])
+            existentes = {str(g.get('descripcion') or '').strip().upper() for g in gastos_ext}
+
+            for item in arrData.get('detalle_item') or []:
+                desc_item = str(item.get('descripcion') or '').upper()
+                for concepto in ('FLETE', 'SEGURO'):
+                    if concepto in desc_item and concepto not in existentes:
+                        gastos_ext.append({'descripcion': concepto, 'valor_total': item.get('total')})
+                        existentes.add(concepto)
+
             objListCodGasto = self.fnExecutarAPI_GET("ConceptoGastoExterior", "GetCodigosGasto")['detail']
             log.info("Ingresando Detalle [Gastos Exterior]")
 
@@ -780,23 +707,13 @@ class clsNisira(clsConfig):
                 })
             #finfor
             arrDetalleUnificado.sort(key=lambda x: x["_orden"])
+            y_actual = y_base
 
             for i, data in enumerate(arrDetalleUnificado):
                 pCodigoDetalle = data["codigo"]
                 nMonto = float(data.get("valor_total") or 0)
-                y_actual = y_base
-
+                
                 while True:
-                    if y_actual < y_base:
-                        y_actual = y_base
-                        fila_idx = 0
-                        for _ in range(5):
-                            winEditLiqui.set_focus()
-                            keyboard.send_keys("{PGUP}")
-                            time.sleep(0.1)
-                        #finfor
-                    #finif
-
                     x_cod, y_cod = self.punto_dinamico_ventana(winEditLiqui, 100, y_actual)
                     winEditLiqui.set_focus()
                     self.fnAsegurarDesktopActivo()
@@ -920,6 +837,37 @@ class clsNisira(clsConfig):
     # ============================================================
     # HELPERS INTERNOS
     # ============================================================
+    def fn_contar_filas_grdproductos(self, win_wrapper, nombre_tabla: str = "grdproductos") -> int:
+        def _buscar(el):
+            if el.control_type == "Table" and el.name == nombre_tabla:
+                return el
+            for c in el.children():
+                r = _buscar(c)
+                if r is not None:
+                    return r
+            return None
+
+        tbl = _buscar(win_wrapper.element_info)
+        if not tbl:
+            return 0
+
+        view = next((c for c in tbl.children() if c.control_type == "Table" and c.name == "View 1"), tbl)
+        filas = [UIAWrapper(c) for c in view.children() if c.control_type == "Custom"]
+
+        reales = 0
+        for f in filas:
+            for d in [f] + f.descendants():
+                try:
+                    ptr = d.element_info.element.GetCurrentPattern(10002)
+                    if ptr:
+                        vp = ptr.QueryInterface(comtypes.gen.UIAutomationClient.IUIAutomationValuePattern)
+                        if (vp.CurrentValue or "").strip():
+                            reales += 1
+                            break
+                except Exception:
+                    pass
+        return reales
+    
     def fnIngresarFechasBusqueda(self, winLiquidacion, pFechaDesde, pFechaHasta):
         winLiquidacion.wait("visible", timeout=10)
         winLiquidacion.set_focus()
@@ -975,8 +923,16 @@ class clsNisira(clsConfig):
             win_uia = Desktop(backend="uia").window(handle=hwnd_filtro)
             win_uia.wait("exists visible enabled", timeout=5)
             win_uia.set_focus()
+            
+            titulos_cbo = [
+                el.name
+                for el in win_uia.element_info.descendants()
+                if el.control_type == "ComboBox"
+                and "cbo_campo" in f"{el.name or ''} {el.automation_id or ''}".lower()
+                and el.name
+            ]
 
-            cbo_campo = win_uia.child_window(title="cbo_Campo", control_type="ComboBox")
+            cbo_campo = win_uia.child_window(title=titulos_cbo[0], control_type="ComboBox")
             txt_valor = win_uia.child_window(title="H", control_type="Edit")
             btn_where = win_uia.child_window(title="Cmd_Where", control_type="Button")
             btn_aceptar = win_uia.child_window(title="Aceptar", control_type="Button")
@@ -1068,30 +1024,43 @@ class clsNisira(clsConfig):
             return None
         return ventanaLogin.process_id()
 
-    def _homologar_y_cortar_kg(self, texto: str, homologaciones: list[dict]) -> str:
+    def _homologar_y_cortar_kg(self, texto: str, homologaciones: list[dict]) -> tuple[str, str]:
         if not texto:
-            return ""
+            return "", ""
 
         limpio = re.sub(r"\s+", " ", texto.upper()).strip()
+        p_completo_match = ""
 
-        for regla in homologaciones:
-            if str(regla.get("estado", "1")) != "1":
-                continue
+        reglas_ordenadas = sorted(
+            (r for r in homologaciones if str(r.get("estado", "1")) == "1"),
+            key=lambda r: len(str(r.get("pAbreviatura", "")).strip()),
+            reverse=True,
+        )
+
+        for regla in reglas_ordenadas:
             origen = str(regla.get("pAbreviatura", "")).strip().upper()
             destino = str(regla.get("pCompleto", "")).strip().upper()
-            if origen and destino:
-                patron_inicio = r"^" + r"\s+".join(re.escape(p) for p in origen.split()) + r"\b"
-                if re.search(patron_inicio, limpio):
-                    limpio = re.sub(patron_inicio, destino, limpio, count=1)
-                    break
+            if not origen or not destino:
+                continue
 
-        # Corta hasta '<numero>KG' (o '<numero> KG') hacia la izquierda, descartando lo que sigue
+            patron_inicio = r"^" + r"\s+".join(re.escape(p) for p in origen.split()) + r"(?=\s|$)"
+            if re.search(patron_inicio, limpio):
+                p_completo_match = destino
+                limpio = re.sub(patron_inicio, lambda m: destino, limpio, count=1).strip()
+                break
+
+        # Servicios de tu tabla: sin KG, devuelven su homologación completa
+        es_servicio = bool(re.search(r"\b(FLETE|SEGURO|SEGUROS)\b", p_completo_match))
+        if es_servicio:
+            return p_completo_match, p_completo_match
+
+        # Productos: corta hasta '<numero>KG' para empatar con Nisira
         match_kg = re.search(r"^(.*?\d+(?:\.\d+)?\s*KG)\b", limpio)
         if match_kg:
-            cortado = re.sub(r"(\d+(?:\.\d+)?)\s+KG\b", r"\1KG", match_kg.group(1))
-            return cortado.strip(), limpio.strip()
+            cortado = re.sub(r"(\d+(?:\.\d+)?)\s+KG\b", r"\1KG", match_kg.group(1)).strip()
+            return cortado, limpio
 
-        return '' ,limpio.strip()
+        return (p_completo_match or limpio).strip(), limpio.strip()
 
     def _buscar_item_detalle(self, detalle_items: list[dict], desc_nisira_kg: str, ids_usados: set) -> dict | None:
         for it in detalle_items:
@@ -1099,6 +1068,57 @@ class clsNisira(clsConfig):
                 continue
             desc_json_kg, _ = self._homologar_y_cortar_kg(it.get("descripcion", ""), [])
             if desc_nisira_kg and desc_json_kg and desc_nisira_kg == desc_json_kg:
+                return it
+        return None
+
+    def _homologar_y_cortar_c_size(self, texto: str,  homologaciones: list[dict], des_completo_nisira:str = "", size: str = "") -> tuple[str, str]:
+        if not texto:
+            return "", ""
+
+        limpio = re.sub(r"\s+", " ", texto.upper()).strip()
+        p_completo_match = ""
+
+        reglas_ordenadas = sorted(
+            (r for r in homologaciones if str(r.get("estado", "1")) == "1"),
+            key=lambda r: len(str(r.get("pAbreviatura", "")).strip()),
+            reverse=True,
+        )
+
+        for regla in reglas_ordenadas:
+            origen = str(regla.get("pAbreviatura", "")).strip().upper()
+            destino = str(regla.get("pCompleto", "")).strip().upper()
+            if not origen or not destino:
+                continue
+
+            patron_inicio = r"^" + r"\s+".join(re.escape(p) for p in origen.split()) + r"(?=\s|$)"
+            if re.search(patron_inicio, limpio):
+                p_completo_match = destino
+                limpio = re.sub(patron_inicio, lambda m: destino, limpio, count=1).strip()
+                break
+
+        # Servicios: sin calibre, devuelven su homologación completa
+        es_servicio = bool(re.search(r"\b(FLETE|SEGURO|SEGUROS)\b", p_completo_match))
+        if es_servicio:
+            return p_completo_match, p_completo_match
+
+        # Productos: corta hasta 'C<size>' (ej. C1X, C1, C2, C3) para empatar con Nisira
+        w_size = re.escape(size.strip().upper()) if size else r"(?:1X|2X|[1-9])"
+        match_c_size = re.search(rf"^(.*?\bC\s*{w_size})\b", des_completo_nisira)
+        if match_c_size:
+            cortado = re.sub(rf"\bC\s*({w_size})\b", r"C\1", match_c_size.group(1)).strip()
+            return cortado, limpio
+
+        return (p_completo_match or limpio).strip(), limpio.strip()
+
+    def _buscar_item_detalle_especial( self, homologaciones, detalle_items: list[dict], desc_nisira_c_size: str, des_completo_nisira: str, ids_usados: set) -> dict | None:
+        
+        for it in detalle_items:
+            if it.get("id") in ids_usados:
+                continue
+            size = it.get("size", "")
+            idBuscador = it.get("variety") or it.get("descripcion")
+            desc_json_c_size, _ = self._homologar_y_cortar_c_size( idBuscador, homologaciones, des_completo_nisira, size=size )
+            if desc_nisira_c_size and desc_json_c_size and (desc_nisira_c_size == desc_json_c_size or desc_json_c_size in desc_nisira_c_size):
                 return it
         return None
 
